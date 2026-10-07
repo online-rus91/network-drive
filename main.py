@@ -1,146 +1,139 @@
 import flet as ft
 import subprocess
 import os
-import threading
 
-# ---------- НАСТРОЙКИ ----------
-# Основные диски (буква, путь, логин, пароль) – без логинов/паролей, т.к. локальные
+
 MAIN = [
-    ("Z:", r"\\127.0.0.1\Testshare\scan", None, None),
-    ("Y:", r"\\127.0.0.1\Testshare\exchange", None, None),
+    ("Z:", r"\\127.0.0.1\Testshare\scan"),
+    ("Y:", r"\\127.0.0.1\Testshare\exchange"),
 ]
 
-# Дополнительные диски: (короткое имя, описание, путь)
 EXTRA = [
     ("OID", "отд. исполнительной документации", r"\\127.0.0.1\Testshare\OID"),
-    ("PTO", "производственно технический отд", r"\\127.0.0.1\Testshare\PTO"),
+    ("PTO", "производственно технический отдел", r"\\127.0.0.1\Testshare\PTO"),
     ("IT", "информационные технологии", r"\\127.0.0.1\Testshare\IT"),
     ("OGE", "отд. главного энергетика", r"\\127.0.0.1\Testshare\OGE"),
     ("OPB", "отд. производственной безопасности", r"\\127.0.0.1\Testshare\OPB"),
 ]
 
-# Резервные буквы (если занята)
-BACKUP = ["V", "U", "T", "S", "R", "Q", "P", "O", "N", "M", "L", "K", "J", "I", "H", "G", "F", "E", "D"]
+BACKUP = ["V", "U", "T", "S", "R"]
 
-# ---------- ФУНКЦИИ ----------
-def free_drive():
-    for letter in BACKUP:
-        if not os.path.exists(f"{letter}:\\"):
-            return f"{letter}:"
-    return None
 
-def connect_drive(letter, path, log):
-    if not letter:
-        letter = free_drive()
-        if not letter:
-            log("❌ Нет свободных букв")
+class NetworkDriveApp:
+    def __init__(self, page: ft.Page):
+        self.page = page
+        self.page.title = "Сетевые диски"
+        self.page.window.width = 650
+        self.page.window.height = 600
+
+        self.checkboxes = []
+        self.log_text = ft.TextField(
+            label="Журнал",
+            multiline=True,
+            read_only=True,
+            height=150,
+        )
+
+        self.build_ui()
+
+    def build_ui(self):
+        for short, desc, path in EXTRA:
+            cb = ft.Checkbox(label=f"{short} - {desc}", data=path)
+            self.checkboxes.append(cb)
+
+        main_column = ft.Column(
+            controls=[
+                ft.Text(f"{letter} -> {path}")
+                for letter, path in MAIN
+            ]
+        )
+
+        extra_container = ft.Container(
+            content=ft.Column(
+                controls=self.checkboxes,
+                scroll=ft.ScrollMode.AUTO,
+            ),
+            height=190,
+            padding=10,
+            border=ft.Border.all(1),
+        )
+
+        buttons = ft.Row(
+            controls=[
+                ft.Button("Подключить основные", on_click=self.connect_main),
+                ft.Button("Подключить выбранные", on_click=self.connect_selected),
+                ft.Button("Отключить выбранные", on_click=self.disconnect_selected),
+            ]
+        )
+
+        self.page.add(
+            ft.Text("Сетевые диски", size=28),
+            ft.Divider(),
+            ft.Text("Основные:", weight=ft.FontWeight.BOLD),
+            main_column,
+            ft.Divider(),
+            ft.Text("Дополнительные:", weight=ft.FontWeight.BOLD),
+            extra_container,
+            buttons,
+            ft.Divider(),
+            self.log_text,
+        )
+
+    def log(self, text):
+        self.log_text.value += text + "\n"
+        self.page.update()
+
+    def free_drive(self):
+        for letter in BACKUP:
+            if not os.path.exists(f"{letter}:\\"):
+                return f"{letter}:"
+        return None
+
+    def connect_drive(self, path, letter=None):
+        if letter is None:
+            letter = self.free_drive()
+
+        if letter is None:
+            self.log("Нет свободных букв")
             return
-    if os.path.exists(f"{letter}\\"):
-        new = free_drive()
-        if new:
-            letter = new
-        else:
-            log("❌ Нет свободных букв")
-            return
-    cmd = ["net", "use", letter, path]
-    log(f"Подключаю {letter} -> {path}")
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding='cp866')
-        if res.returncode == 0:
-            log(f"✅ {letter} подключён")
-        else:
-            subprocess.run(["net", "use", path, "/delete", "/y"], capture_output=True)
-            retry = subprocess.run(cmd, capture_output=True, text=True, encoding='cp866')
-            if retry.returncode == 0:
-                log(f"✅ {letter} подключён (повторно)")
+
+        try:
+            result = subprocess.run(
+                ["net", "use", letter, path],
+                capture_output=True,
+                text=True,
+            )
+
+            if result.returncode == 0:
+                self.log(f"{letter} подключён")
             else:
-                log(f"❌ Ошибка: {retry.stderr.strip()}")
-    except Exception as e:
-        log(f"❌ Исключение: {e}")
+                self.log(f"Ошибка подключения: {path}")
 
-def disconnect_drive(path, log):
-    log(f"Отключаю {path}")
-    try:
-        subprocess.run(["net", "use", path, "/delete", "/y"], check=True)
-        log(f"✅ {path} отключён")
-    except:
-        log(f"❌ Не удалось отключить {path}")
+        except Exception as error:
+            self.log(f"Ошибка: {error}")
 
-# ---------- ИНТЕРФЕЙС ----------
+    def connect_main(self, e):
+        for letter, path in MAIN:
+            self.connect_drive(path, letter)
+
+    def connect_selected(self, e):
+        for cb in self.checkboxes:
+            if cb.value:
+                self.connect_drive(cb.data)
+
+    def disconnect_selected(self, e):
+        for cb in self.checkboxes:
+            if cb.value:
+                subprocess.run(
+                    ["net", "use", cb.data, "/delete", "/y"],
+                    capture_output=True,
+                )
+                self.log(f"{cb.data} отключён")
+
+
 def main(page: ft.Page):
-    page.title = "Сетевые диски"
-    page.window_width = 600
-    page.window_height = 500
+    NetworkDriveApp(page)
 
-    log_text = ft.TextField(multiline=True, read_only=True, height=180, label="Журнал")
-    status = ft.Text("Готов")
-
-    # Чекбоксы с полными описаниями
-    checkboxes = []
-    for short, desc, path in EXTRA:
-        cb = ft.Checkbox(label=f"{short} - {desc}")   # тут будет "OID - отд. исполнительной документации"
-        cb.data = path
-        checkboxes.append(cb)
-
-    def log(msg):
-        log_text.value += msg + "\n"
-        page.update()
-
-    def set_busy(busy, msg=""):
-        btn_main.disabled = busy
-        btn_extra.disabled = busy
-        btn_disconnect.disabled = busy
-        status.value = msg if msg else ("Выполняется..." if busy else "Готов")
-        page.update()
-
-    def on_main(e):
-        def task():
-            set_busy(True, "Подключаю основные...")
-            for letter, path, _, _ in MAIN:
-                connect_drive(letter, path, log)
-            set_busy(False)
-        threading.Thread(target=task, daemon=True).start()
-
-    def on_extra(e):
-        def task():
-            set_busy(True, "Подключаю выбранные...")
-            for cb in checkboxes:
-                if cb.value:
-                    path = cb.data
-                    connect_drive("", path, log)   # буква подбирается автоматически
-            set_busy(False)
-        threading.Thread(target=task, daemon=True).start()
-
-    def on_disconnect(e):
-        def task():
-            set_busy(True, "Отключаю выбранные...")
-            for cb in checkboxes:
-                if cb.value:
-                    path = cb.data
-                    disconnect_drive(path, log)
-            set_busy(False)
-        threading.Thread(target=task, daemon=True).start()
-
-    btn_main = ft.Button("Подключить основные", on_click=on_main)
-    btn_extra = ft.Button("Подключить выбранные", on_click=on_extra)
-    btn_disconnect = ft.Button("Отключить выбранные", on_click=on_disconnect)
-
-    main_info = ft.Column([ft.Text(f"{letter} → {path}") for letter, path, _, _ in MAIN])
-
-    page.add(
-        ft.Text("Сетевые диски", size=30),
-        ft.Divider(),
-        ft.Text("Основные:", weight="bold"),
-        main_info,
-        ft.Row([btn_main]),
-        ft.Divider(),
-        ft.Text("Дополнительные:", weight="bold"),
-        ft.Container(content=ft.Column(checkboxes, scroll=ft.ScrollMode.AUTO), height=200, padding=10),
-        ft.Row([btn_extra, btn_disconnect]),
-        ft.Divider(),
-        log_text,
-        status,
-    )
 
 if __name__ == "__main__":
     ft.run(main)
